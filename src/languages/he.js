@@ -10,6 +10,7 @@ export default {
     serif: '"Noto Serif Hebrew", "Frank Ruehl CLM", David, "Times New Roman"',
   },
   ui: {
+    width: { title: 'רוחב העמוד', pixels: 'רוחב בפיקסלים', full: 'רוחב מלא', reset: 'איפוס לברירת המחדל', left: 'הקצה השמאלי של התוכן', right: 'הקצה הימני של התוכן' },
     remark: {
       button: 'סימון', need: 'בחרו תגית כדי לשמור',
       hint: 'הערה (אופציונלי)', save: 'שמירה', remove: 'הסרה', clear: 'ניקוי כל הסימונים', clearConfirm: 'לחצו שוב כדי לנקות {n} סימונים',
@@ -19,7 +20,15 @@ export default {
     theme: 'ערכת עיצוב', modeLabel: 'מצב',
     mode: { auto: 'אוטומטי', light: 'בהיר', dark: 'כהה' },
     scale: { down: 'הקטנת הטקסט', up: 'הגדלת הטקסט' },
-    copy: 'העתקת המקור', done: 'הועתק ✓', copyCode: 'העתקה',
+    export: {
+      button: 'ייצוא', copy: 'העתקה כתמונה', download: 'הורדת PNG', pdf: 'שמירה כ-PDF',
+      working: 'מכין…', copied: 'הועתק ✓', saved: 'נשמר ✓', failed: 'הייצוא נכשל',
+      unavailableBrowser: 'הדפדפן הזה אינו יכול לייצא את העמוד כתמונה.',
+      unavailableClipboard: 'הדפדפן הזה אינו יכול לכתוב את התמונה ללוח.',
+      unavailablePolicy: 'התצוגה המקדימה הזו אינה מאפשרת העתקה.',
+      unverifiedEffect: 'ייתכן שהייצוא לא יעבוד כראוי בדפדפן הזה.',
+    },
+    copy: 'העתקת המקור', done: 'הועתק ✓', failed: 'ההעתקה נכשלה', copyCode: 'העתקה',
     update: { button: 'גרסה חדשה {version}', current: 'הגרסה שלכם {current}. הגרסה החדשה נמצאה כשהדף נוצר.', whatsNew: 'מה חדש בגרסה:', run: 'הריצו בטרמינל:', agent: 'או בקשו מה-Agent:', agentText: 'עדכן את answer-me-with-html', notes: 'מה חדש' },
     live: { updated: 'הדף עודכן', reload: 'רענון' },
     reply: {
@@ -32,12 +41,15 @@ export default {
       count: { answered: 'נענו: {n}', comments: 'הערות: {n}', remarks: 'סימונים: {n}' },
     },
     closeAfter: { closing: 'הלשונית תיסגר בעוד {n} שניות', keep: 'להשאיר פתוחה', closeFailed: 'התגובה הועתקה. אפשר לסגור את הלשונית.' },
-    toc: 'תוכן העניינים', flow: 'תרשים זרימה', sequence: 'תרשים רצף', er: 'תרשים ישויות וקשרים', colon: ': ', sep: ', ',
-    expand: 'הגדלת התרשים', close: 'סגירה', diagram: 'מציג התרשים',
+    toc: 'תוכן העניינים', flow: 'תרשים זרימה', state: 'תרשים מצבים', sequence: 'תרשים רצף', er: 'תרשים ישויות וקשרים', class: 'תרשים מחלקות', colon: ': ', sep: ', ',
+    expand: 'הגדלת התרשים', close: 'סגירה', diagram: 'מציג התרשים', image: { open: 'פתיחת התמונה', close: 'סגירת התמונה' },
     delta: { added: 'נוסף', removed: 'הוסר', changed: 'שונה', view: 'תצוגה', before: 'לפני', changes: 'שינויים', after: 'אחרי' },
     generated: 'נוצר באמצעות', limits: { value: '{value} מתוך {limit}', limit: 'עד {limit}' },
     chart: { name: 'תרשים', data: 'נתונים', value: 'ערך', share: 'חלק' },
+    api: { path: 'פרמטרים בנתיב', query: 'פרמטרים בשאילתה', headers: 'כותרות', request: 'בקשה', response: 'תגובה', field: 'שדה', type: 'טיפוס', description: 'תיאור', requirement: 'דרישה', required: 'חובה', optional: 'רשות' },
     table: { filter: 'סינון הטבלה' },
+    steps: { prev: '→ הקודם', next: 'הבא ←', count: 'שלב {n} מתוך {m}: {item}', hint: 'לחצו על פריט או על מספר שורה; ← → למעבר, Esc לביטול', hintExplain: 'לחצו על פריט או על שלב; ← → למעבר, Esc לביטול', bar: 'בקרת שלבים', idle: '{m} שלבים', node: 'שלב {n}: {item}', list: 'שלבים', line: 'שורה {n}', lines: 'שורות {from}-{to}' },
+    explorer: { play: 'הפעלה', stop: 'עצירה', documentView: 'תצוגת מסמך', explorerView: 'תצוגת סייר', related: 'צמתים קשורים', items: 'פריטים', back: 'חזרה לרשימה', incoming: 'נכנס', outgoing: 'יוצא', twoWay: 'דו-כיווני', zoomIn: 'הגדלה', zoomOut: 'הקטנה', fit: 'התאמה למסך', collapse: 'כיווץ סרגל הצד', expand: 'הרחבת סרגל הצד', resize: 'שינוי רוחב סרגל הצד', selected: 'נבחר: {name}', cleared: 'הבחירה נוקתה', open: 'פתיחה', openNamed: 'פתיחת {title}', breadcrumb: 'פירורי לחם', opened: 'נפתחה רמה {id}: {title}' },
   },
   // Names for the frontmatter keys an agent writes most (`author: …`), shown under the title. Other keys show as written.
   metaKeys: {

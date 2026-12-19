@@ -12,7 +12,7 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const read = (path) => readFileSync(join(ROOT, path), 'utf8');
 
 // The page stylesheets the scale covers. video.css is a fixed 1920x1080 stage and never takes the factor.
-const PAGE_CSS_FILES = ['base.css', 'chart.css', 'update.css', 'delta.css', 'rtl.css', 'diff.css', 'math.css', 'close-after-reply.css'];
+const PAGE_CSS_FILES = ['base.css', 'chart.css', 'subtitle.css', 'image-lightbox.css', 'update.css', 'delta.css', 'rtl.css', 'diff.css', 'math.css', 'close-after-reply.css'];
 const pageCss = () => PAGE_CSS_FILES.map((file) => [file, read(`src/themes/${file}`)]);
 const themeCss = () => themes('page').filter((t) => t.css).map((t) => [t.name, t.css]);
 
@@ -59,9 +59,9 @@ test('type scale: typeScaleCss scales page text and keeps the toolbar and lightb
 });
 
 test('type scale: a line height plus a fixed offset is a calc, not a scaled combined length', () => {
-  // The timeline rule sits at the bottom of the time label (whenHeight) plus 7px; scaling 31px as a whole drifts at large scales.
+  // The timeline axis is drawn from the dots, so it follows the time label at any scale; no combined whenRule length is needed.
   assert.equal('whenRule' in LINES, false);
-  assert.match(read('src/themes/base.css'), /top: calc\(var\(--am-ln-whenHeight\) \+ 7px\)/);
+  assert.match(read('src/themes/base.css'), /\.am-tl-when \{[^}]*min-height: var\(--am-ln-whenHeight\)/);
   // Each annotation note row is the note line (segLine) plus 1px; 17px scaled as a whole would drift away from its line.
   assert.equal('annotRow' in LINES, false);
   assert.match(read('src/themes/base.css'), /var\(--rows, 0\) \* \(var\(--am-ln-segLine\) \+ 1px\)/);

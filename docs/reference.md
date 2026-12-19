@@ -6,14 +6,14 @@
 
 ````markdown
 ---
-template: sheet        # sheet = grid of panels (default), doc = one column with an outline rail
+template: sheet        # sheet = grid of panels (default), doc = one column with an outline rail, explorer = interactive architecture viewer (see Explorer pages)
 theme: auto            # auto (default) picks paper for long text, blueprint for diagrams; or blueprint, shadcn, paper, your own theme
 title: Page title
 subtitle: One line
 file: tcp-handshake    # the file name, when the title has few or no ASCII letters (see Output)
 cols: 3                # columns for sheet (a whole number)
 outline: right         # doc with 3 or more sections: the side of the outline rail, left or right (default right)
-source: RFC 9293       # any other field shows under the title
+source: RFC 9293       # any other field shows under the title, unless its value is a hex color with a letter (#1d4ed8): a draft picks colors with theme:
 ---
 A sentence or two with the main point.
 
@@ -27,18 +27,99 @@ A -> B: label
 
 - Every `## ` heading is a panel. The ID is optional and added for you: A to Z for the first 26 panels, then `P27`, `P28` and so on. An ID you write yourself must be unique, and it is the same ID the automatic series would give: `## P27 Title` declares `P27`, and a later automatic panel cannot also be `P27`.
 - `span=2` makes a panel two columns wide, `rows=2` makes it two rows tall, and `bare` removes its title bar. `span` and `rows` are whole numbers; a fraction such as `span=2.5` is an error. `span` is a hint: the page sizes each panel to its content, so wide tables and diagrams need no `span`. Write `span` only for a panel that must stand out. `rows` applies only to the plain grid (without JavaScript, in print and on narrow screens); the justified layout in a browser ignores it.
-- A component can also be written as a `:::name args` … `:::` block, as in VitePress and Docusaurus. It reads exactly like the fenced block, for a component name only; `:::note` and a bare `:::` stay text, and the block ends at a line of at least as many colons.
+- A component can also be written as a `:::name args` … `:::` block, as in VitePress and Docusaurus. It reads exactly like the fenced block, for a component name only; `:::note` and a bare `:::` stay text (`am render` warns about a `:::name` block whose name is not a component), and the block ends at a line of at least as many colons.
 - Put `{table sort}` immediately after a Markdown table to let the reader click a header to sort, clicking again to reverse the order. Right-aligned columns and columns whose cells are all numbers or valid ISO dates sort by value; other columns sort as text. Numbers may use commas as thousands separators and a `$` prefix or `%` suffix, as in `1,200`, `$900` and `12%`. In a value column, parseable values sort before other text, numbers sort by value (including integers larger than 2^53), and ties keep their original order; impossible dates such as `2024-02-31` sort as text. `{table filter}` adds a case-insensitive text filter over every cell, and `{table sort filter}` enables both. The controls work from the keyboard, are hidden in print and PNG/PDF export, and do not appear without JavaScript; the full table still renders without JavaScript. Tables without the attribute stay static.
 - When no component fits, use a ```` ```html ```` or ```` ```svg ```` block to embed raw markup. The page carries a Content-Security-Policy, so a script or an inline event handler in the block does not run and nothing loads from the network. A `<script>` in an `html` or `svg` block also makes `am render` warn with its draft line.
 - When an edge of a `flow` diagram would run through another node or through the label of another edge, `am render` warns with the draft line and a fix (usually the other direction, such as ```` ```flow TB ````, or a split diagram); the page is still written.
+- A `flow` node can take a subtitle, a smaller second line: `Storefront | web app`. The separator is a space, a bar and a space; the text before it is the name, and later lines, `group` and `steps` use the name alone. A later mention may leave the subtitle out; a second, different subtitle for the same node is a warning with the draft line, and the first stays. Write `\|` for a literal bar. `A <-> B` draws one edge with an arrowhead at each end; it takes a label, change markers, chains and fan-out like `->`, and the layout treats it as `A -> B`.
 - A placeholder such as `<host>` is shown as text. Inside a sentence only text-level tags stay (`b`, `kbd`, `sup`, `a`, `span`, `br`, `img` ...), and tags that break the page (`script`, `style`, `iframe` ...) are shown as text too. Put raw markup in an `html` or `svg` block and code in backticks. The render lists every tag it changed.
 - A `doc` page with 3 or more panels gets an outline rail: one short tick per section beside the body, on the side `outline:` names (`left` or `right`, default `right`; on a right-to-left page the sides mirror). Hover or focus a tick to see its title; dwell on the rail, or click or tap it, to open the full list; the current section is marked as you scroll. Arrow keys move through the list and Esc closes it. Without JavaScript the list still opens and the links still jump. Print hides the rail.
 
 Full syntax for a component: `am help <component>`.
 
+## Class diagrams and interface contracts
+
+Use `class` for code structure, `er` for database entities, and `api` for HTTP / RPC contracts. A complete example is [contracts.en.md](../examples/contracts.en.md).
+
+````markdown
+```class LR
+abstract Entity
+  +id: string
+class User
+  -email: string
+  +save(): void
+interface Store
+  +find(id: string): User
+User --|> Entity
+User ..> Store: uses
+```
+````
+
+- Declare `class`, `interface`, `abstract` or `enum` at column 0; a bare name means `class`. Prefix a name with `*` to highlight it.
+- Indent attributes and methods. Visibility, types and signatures are shown as written. A method starts with `name(` after its optional visibility sign; parentheses in a property type stay in the attributes compartment.
+- Relationships: `--|>` inheritance, `..|>` realization, `*--` composition, `o--` aggregation, `-->` association, `..>` dependency, `--` plain association. Arrowheads are at the right end; diamonds are at the left end. Add `: label` if needed.
+- Declare both ends of every relationship. Self-links and parallel links work. Directions are `TB` (default), `LR`, `BT` and `RL`.
+
+````markdown
+```api
+GET /users/{id}
+path
+  id string required | User ID
+query
+  include string optional
+response 200 User
+  email string required
+response 404 Error
+  message string required
+```
+
+```api
+RPC users.UserService/GetUser
+request GetUserRequest
+  id string required
+response OK User
+  email string \| null optional
+response NOT_FOUND
+```
+````
+
+- One `api` block can group the HTTP/RPC endpoints changed by one requirement; declare each at column 0. HTTP uses an uppercase method and a `/path`; RPC uses `RPC` and the service/method name.
+- Sections are `path`, `query`, `headers`, `request [Type]` and `response STATUS [Type]`. RPC uses `request` and `response`. HTTP response codes are 100-599; RPC supports named statuses. A response with no fields can describe an empty body.
+- Indent fields as `name type [required|optional] | description`. Types, nested field paths and descriptions are plain text. The Requirement column shows explicit Required or Optional labels. An unspecified value shows a dash when the column is present; tables with no explicit requirements omit the column.
+- Escape a literal type pipe as `\|`: write `email string \| null optional | Contact` for the union type `string | null`. The first unescaped `|` starts the description.
+- Labels follow the page language. Class diagrams use the existing theme tokens, scaling and diagram viewer; contract fields use semantic tables. Both render offline.
+- These blocks display definitions. They do not send requests or import OpenAPI / protobuf files. Class diagrams do not interpret `+` / `-` visibility signs as change markers.
+
+To show a coordinated API change, mark endpoints, sections or indented fields with `+`, `-` or `~` followed by a space:
+
+````markdown
+```api
+~ GET /users/{id}
+response 200 User
+  id string required
+  - email string optional
+  + email string required
+~ RPC users.UserService/GetUser
+response OK User
+  - email string optional
+  + email string required
++ POST /users/batch
+request BatchRequest
+  ids string[] required
+- GET /v1/users/{id}
+response 200 User
+```
+````
+
+One **Before / Changes / After** switch controls all endpoints in the block. Before hides added endpoints, sections and fields; After hides removed ones. Unchanged items stay in both views. Hidden HTML items take no space. The children of an added or removed item inherit its marker; contradictory markers are errors. `~` marks only its item, not its children. Counts include inherited markers. For exact before/after values, write `-` for the old definition and `+` for its replacement; `~` alone has no old value to reconstruct. This includes a change of path, type, requiredness or response status.
+
+Full syntax: `am help class`, `am help er`, `am help api`.
+
 ## Answer on the page
 
 Every page has a **Reply** button. The reader comments on any panel (the speech-bubble button in its title bar) and copies one Markdown reply back to the agent. Answers and comments survive a reload. Once the reader answers, comments or remarks, a bar at the bottom of the page shows the counts and copies the reply in one click; the Reply sheet shows the reply drawn, with the copied Markdown under a fold.
+
+The toolbar also has an **Export** button that opens a small menu. **Copy as image** draws the whole page into a PNG and puts it on the clipboard; **Download PNG** saves the same PNG, named after the page title; **Save as PDF** opens the browser's print dialog (the toolbar and the menu do not print). Chromium (including Chromium embedded in an app: Electron, WebView2) and Firefox can draw the page; in Safari and other browsers the two image items stay available but say the result is not guaranteed. An item that cannot work says why on its own line in the menu: Copy as image needs a secure context (a local file, `localhost` or HTTPS), the Clipboard API and a preview that allows clipboard writes, while Download PNG and Save as PDF do not need the clipboard. A refused copy reports a failure and does not download anything. From a terminal, `am export --png` and `am export --pdf` do the same jobs.
 
 The **Remark** button turns on block marking. While it is on, the reader clicks a paragraph, list item, quote, code block, table or $$ formula block, picks a kind (suggestion, keep, question or concern) and may add a note. The mark shows on the block, survives a reload, and comes back in the reply under Remarks with the start of the block quoted. A page title or panel title takes no mark; use the panel comment for it.
 
@@ -56,6 +137,7 @@ Which cache do we use?
 
 - The first line is the question. Each option starts with `*` (the suggestion, shown with a tag; every option starts unselected) or `-`. Write 2 to 6 options.
 - One choice needs exactly one `*`. `ask multi` lets the reader pick several; `*` marks the options you suggest; they start unselected too.
+- An option may carry one preview: indent a `:::` block under it. The block takes any component except `steps`, plus `html` and `svg`; add it only when a picture helps. `ask cards` lays the options out in a grid, so each preview becomes a card canvas.
 - The reply says for each decision whether the reader changed it, confirmed the suggestion, or did not answer it. Comment text and remark notes come back quoted with `>`.
 
 Full syntax: `am help ask`.
@@ -74,6 +156,7 @@ Quote code that exists in the project instead of typing it:
 - `hl=22` or `hl=20-22,25` highlights lines. For code you type, `title="limits.ts · sketch"` names it and `start=38` numbers it from line 38.
 - A block longer than 40 lines gets a warning; more than 200 lines is an error. Files that hold keys by convention (`.env`, `*.pem`, `id_rsa`, `.ssh/`, `.git/` …) and files with anything that looks like a key or a token are refused. The rules follow html-plan's.
 - The render lists every file it embedded. The page keeps the path; `am patch` reads the file again, or keeps the page's copy when the file has moved.
+- An inline code span in the text that is only a path and a line, such as `` `src/cli.js:42` `` or `` `src/cli.js:18-30` ``, cites the file. This holds in the text, tables, callouts, `tree` labels and notes, `timeline` titles and notes, `kv` values and `ask` questions and options; diagram text (`flow`, `sequence`, `state` …) shows backticks as they are and is not checked. The render checks it against the same folder and prints a `refs` warning with the draft line (`L12 [ref] ...`) when the file is missing, the lines go past its end, or the range runs backwards. A page with these warnings does not open, the same as with code warnings. A missing path is a warning only when its first folder exists in the current folder (`src/clii.js:4` when `src/` exists); a path of another project (`other-repo/x.py:3`), a file outside the current folder, a secret file, `localhost:3000`, URLs, absolute paths and spans in code blocks are not checked.
 
 To show a change, paste a unified diff in a `diff` fence and the CLI draws it:
 
@@ -89,10 +172,61 @@ To show a change, paste a unified diff in a `diff` fence and the CLI draws it:
 
 - Lines starting with `+` are added (green), `-` removed (red), a space is context. `@@ -60,3 +60,3 @@` starts a hunk: it shows as a thin row and sets the line numbers, in two gutters (old and new). Without `@@`, `start=N` numbers from N; with neither, the block has no numbers.
 - `file=` names the file in the header, and the language label comes from its extension. A `+++ b/path` line names it when `file=` is missing. The header also shows a stat such as `+1 −1`. Copy copies the diff as written.
+- When a `-` line and a `+` line differ in a few words, the changed words are marked: removed words struck through, added words highlighted. Each `-` line pairs with the first unpaired `+` line of the run after it that shares at least half of its text. A pair of very long lines, or a pair in a block with many long lines, is not compared and stays whole. Long lines wrap.
 - `hl=` uses new-side numbers. `diff --git`, `---`, `+++` and `\ No newline at end of file` lines are accepted and not drawn.
 - A line that does not start with `+`, `-`, a space or `@@` is an error, and so is a cut (`...`): split the diff into two hunks. A hunk whose counts do not match its `@@` header is a warning. `src=` is not supported with `diff`: paste the diff. The limits are the same as for other code blocks.
 
-Full syntax: `am help code`.
+To link a diagram and a code block, put both in one panel with a `steps` block:
+
+````markdown
+```js start=1
+const request = receive(input);
+const user = authenticate(request);
+const result = await service.run(user);
+respond(result);
+```
+
+```flow LR
+Gateway -> Auth -> Service
+```
+
+```steps
+Gateway 1: The request comes in.
+Auth 2: The user is checked.
+Service 3-4: The service runs, then the answer goes back.
+```
+````
+
+- Each step is `<item> <line or range>: <note>`. The item is the text of a `flow` node, a `state` or a `tree` entry, written as the diagram writes it. The lines are the last number or range before the first colon. The first colon ends the item, so an item cannot contain a colon: to link a `tree` entry such as `Part 1: Writing rules`, rename the entry in the diagram so it has no colon.
+- Line numbers are the ones the code block shows: the file's own with `src=` and `lines=`, else from `start=`, else from 1. A linked code block always shows its numbers.
+- On the page, a click on an item (or Enter or Space on it) boxes its lines, shows the note above them and marks the item and its edges. A click on a line number picks the step that covers it; a click on the code text does nothing. The bar above the pair has Previous and Next, says "Step 2 of 3" and shows a short hint; the note above the boxed lines starts with the step number and item. The arrow keys move and Esc clears.
+- The pair sits side by side from about 720px of block width, in the order you wrote the two blocks, and stacks below it, the diagram first. Long lines wrap, so the code never scrolls sideways.
+- In print, a PNG or PDF, and with no script, there is no bar and no box. Every step is numbered on its item and beside its first line, and a numbered list of the steps follows the pair.
+- Leave the diagram out and the block is a walkthrough of the code: the items are names for the steps.
+- A panel with a diagram and no code block is in explain mode, below.
+- `am render` reports, with the draft line: an item that is not in the diagram or that matches more than one, the same item in two steps, an item that ends with `-` or that holds a colon in the diagram, a range outside the code or two ranges that overlap, a panel with neither a code block nor a diagram or with more than one code block or diagram, a second `steps` block, a `steps` block inside an `ask` option, a `diff` block, and a diagram type that is not linked yet (v1 links `flow`, `state` and `tree`).
+
+To walk a reader through a diagram with no code, leave the code block out and write each step as `<item>: <explanation>`:
+
+````markdown
+```flow LR
+Order -> Pay -> Ship
+```
+
+```steps
+Order: The customer places the order.
+Pay: The payment is taken.
+Ship: The warehouse sends the parcel.
+```
+````
+
+- The item is everything before the first colon, written as the diagram writes it, with no line numbers: an item may end in a number (`Step 2: ...`). The explanation is inline Markdown and may be empty.
+- The pair is the diagram and a numbered list of the steps, each with a bold `n. item` lead and its explanation, in the order you wrote the diagram and the `steps` block. It sits side by side from about 720px of block width and stacks below it, the diagram first.
+- On the page the list stays visible. A click on a diagram item or a list entry (or Enter or Space on either) lights the item and its edges and marks the entry as current; Previous, Next and the arrow keys move, Esc clears. There is no note bar, because the list carries the explanation.
+- In print, a PNG or PDF, and with no script, every step is numbered on its item and the numbered list sits beside or under the diagram. There is no bar.
+- Errors are the diagram errors above. A step written with lines (`Item 3-4: ...`) is read as the item `Item 3-4`, so it reports that it is not an item of the diagram and says that a step has no line numbers. A panel with neither a code block nor a diagram is an error.
+
+Full syntax: `am help code`, `am help steps`.
 
 ## Images
 
@@ -104,7 +238,7 @@ For something a diagram cannot show, such as a real screen, use an image that al
 
 - Put the image alone on its line. The alt text becomes its caption, so write what the picture shows. The writing check reads it.
 - Use the absolute path. A relative path is read from the draft file's folder, or from the current folder when the draft comes from stdin. A space in the path is fine.
-- PNG, JPG, GIF, WebP, AVIF and SVG files up to 5 MB. The file is embedded in the page, so the page stays one file that opens offline. A wide image scales down to its panel.
+- PNG, JPG, GIF, WebP, AVIF and SVG files up to 5 MB. The file is embedded in the page, so the page stays one file that opens offline. A wide image scales down to its panel. Click an image, or focus it and press Enter / Space, to open it at full size. Esc or a click closes it. An image inside a link follows the link instead.
 - Remote images do not load: the page blocks every remote request, so an `http(s)` or `//` URL shows nothing, and the render warns about it. Save the image and use its local path. `data:` URIs work.
 - The page keeps the path of each image. `am patch` embeds the image again from the file, or from the page when the file has moved.
 - The tool does not generate images.
@@ -165,6 +299,110 @@ Postgres    | 28  | 95
 
 Full syntax: `am help chart`.
 
+## Explorer pages
+
+For a system with many parts, write `template: explorer`. The page is an interactive architecture viewer: a diagram of the current level fills the canvas, a sidebar holds the details, and the reader selects a node, plays through the steps, or opens the level below it. A complete example is [explorer.md](../examples/explorer.md).
+
+Choose it for a system with an overview and at least one level below it, or for a diagram whose parts each need more than one line of explanation. A short answer, or one diagram with one line per part, stays a `sheet` or `doc` page with a `steps` block.
+
+````markdown
+---
+template: explorer
+title: Checkout service
+subtitle: How an order goes from the cart to a parcel
+---
+Every order in the web shop goes through the checkout service. Select a node to see what it does.
+
+## A Order path
+
+```flow LR
+(Shopper) -> Storefront | web app -> *Checkout API | order rules
+Checkout API <-> Payments | cards and wallets
+Checkout API -> Fulfilment | pick, pack, ship
+Checkout API --> [(Orders DB)]: write
+group Edge: Shopper, Storefront
+group Core: Checkout API, Payments, Orders DB
+```
+
+```steps
+Storefront: The shopper fills the cart and presses Pay.
+Checkout API: Checks the stock, prices the order, and asks for the payment.
+Payments: Authorizes the card and returns a payment ID.
+Fulfilment: Picks, packs, and ships the parcel.
+```
+
+### Checkout API
+
+```kv
+Input: cart, shipping address
+Output: order ID, payment ID
+Timeout: 10 s for each call to Payments
+```
+
+## B Fulfilment
+
+```flow TB
+Pick list -> Pick -> Pack -> Label -> Ship
+Scanner <-> Pack: scan
+Ship --> Pick list: next order
+```
+
+```steps
+Pick list: The warehouse prints the items of one order.
+Pick: A picker collects the items.
+Pack: The packer checks the items and boxes them.
+Label: The carrier label goes on the box.
+Ship: The carrier collects the box.
+```
+````
+
+The draft stays ordinary Markdown. Four rules make it an explorer page:
+
+- Every `##` panel is a level, and the first is the overview. A level holds one `flow` and one `steps` block, before its first `###` line.
+- The `steps` block (`<item>: <explanation>`, one line per item) sets the order of **Play** and of the item list within each `group`, and gives each item a one-line summary. Each item is a node of the `flow`, written as the node is.
+- A `### <item>` line starts the details of that item, up to the next `###` line or the end of the level. Details can use any component: `kv`, a smaller `flow`, a table, a list or a code block. A `flow` inside details is not the diagram of the level. In `sheet` and `doc` pages `###` stays an ordinary heading.
+- A node whose name equals the title of another level opens that level, with no link syntax. In the draft above, `Fulfilment` in level A opens level B.
+
+Text of a level outside its `flow`, its `steps` block and its `###` sections (a short introduction, key numbers) shows in the sidebar when nothing is selected. The text before the first `##` is the page lead. `Name | subtitle` and `A <-> B` work in the `flow` of every template (see [Draft format](#draft-format)).
+
+What the reader can do:
+
+| Reader action | Result |
+|---|---|
+| Click or tap a node, or an entry in the item list | Selects it. The node, its direct neighbors and the edges between them stay at full strength and the rest dims. The sidebar shows the summary, the details and the related nodes, each with the direction and the label of its edge. |
+| Click a related node in the sidebar | Selects that node. |
+| Double-click a node that opens a level, or press **Open** in the sidebar | Opens that level, and the breadcrumb shows its chain of parents. A node that opens a level has a second outline behind it, like a stack of cards. |
+| ← or →, **Previous** or **Next** | Moves through the steps in `steps` order. |
+| **Play** | Selects each step in turn, every 1.6 seconds. Any click, tap or key press stops it. |
+| Esc | Clears the selection. With nothing selected, opens the parent level. |
+| Wheel, pinch, **+**, **−**, or dragging the canvas | Zooms or pans. **Fit**, or a double-click on an empty part of the canvas, shows the whole diagram. |
+| Dragging the edge of the sidebar | Resizes it. A double-click on the edge resets the width; a button collapses it. |
+| An address such as `page.html#B/Pack` | Opens level B with Pack selected. Opening a level adds a history entry, so Back returns to the level before. |
+| **Document view** | Shows every level and every detail in one column. **Explorer view** switches back. |
+
+- The header has one tab for each level and a breadcrumb. The parent of a level is the level from which the drill links first reach it, counting from the overview in draft order. A level that this walk does not reach has the overview as its parent. Esc goes up one parent.
+- With nothing selected, the sidebar lists every item of the level and shows the text of the level. The items stand under a heading for each `group` of the diagram that holds a step: the groups in the order of their first step, the items of a group in `steps` order, and the items outside any group last.
+- When the edges of a level form a loop, the layout keeps the chain you wrote first in reading order, and the edge written later is the one drawn backwards. In level B above, Pick list, Pick, Pack, Label and Ship read from top to bottom although `Ship --> Pick list` closes a loop. Only explorer pages do this.
+- The diagram fits the canvas when a level opens. It never scales node text below about 11 px, so a large diagram opens at that scale and the reader pans. Selecting a node by any means brings it into view.
+- Below 760 px of width the canvas sits above the sidebar and the tabs scroll sideways. On a right-to-left page the sidebar sits on the left and the header mirrors. With reduced motion, panning and dimming have no animation.
+- Every node, tab, sidebar control and zoom control is reachable with Tab and works with Enter or Space. A node is announced by its name.
+
+The **Document view** is one column, like a `doc` page, with every level, every diagram at full width and every detail. Print, **Export** (Copy as image, Download PNG, Save as PDF), `am export` and a browser without JavaScript all show it, so no detail is lost. With 3 or more levels it has an outline rail (`outline:` sets the side). **Reply** and **Remark** work in the Document view, and an `ask` block works in both views and answers into the reply. The explorer view has no Reply or Remark.
+
+`am render` reports these errors, each with its draft line:
+
+- A level without a `flow`, or with a second `flow` outside its `###` sections; a level without a `steps` block, or with a second one, also under a `###` line. When the level's only `flow` or `steps` block is under a `###` line, the error adds that the line makes it read as the details of a step. A `flow` in the details of a level that has its own `flow` is no error.
+- A `### <item>` section whose item is not a step of its level, or a second section for the same item.
+- Two levels with the same title, because a node opens a level by its title.
+- A step written with line numbers, such as `Pick 3-4: ...`: the whole text before the colon is the item, so it is reported as an item that is not in the diagram, with a hint that explorer steps have no line numbers. If a node is named `Pick 3-4`, the step is fine.
+- A draft with no `##` level.
+- An explorer draft given to `am video`.
+- The `steps` errors above, such as an item that is not in the diagram.
+
+`cols`, `span`, `rows` and `bare` have no effect in an explorer draft, and `am render` warns with the draft line. A second, different subtitle for the same `flow` node is a warning in every template, and the first stays.
+
+An explorer page uses only the existing theme tokens, so a theme needs no change. Its labels (Play, Document view, Open and the rest) are in every language file; other languages fall back to English. Full syntax: `am help explorer`.
+
 ## Use the CLI directly, without an agent
 
 The CLI is `scripts/am.mjs` inside the skill folder.
@@ -193,7 +431,7 @@ AM_EOF
 
 After you render the page again, an automatic ID can name a different panel, and a patch by that letter changes the wrong panel with no warning: the tool cannot tell it from a rename. Before you patch by letter, give the panels explicit letters in the draft.
 
-Pages go to `~/.answer-me-with-html/pages/` by default. Set `AM_HOME` to move them. When the session may not write there (a host sandbox that allows writes only in the workspace), `am render` and `am video` without `-o` save the page in a private folder in the system temporary folder instead (`answer-me-with-html-<uid>/pages/`; mode 0700, and a folder that is not private to your user is refused) and say so; the system may clear it. `am clean` and `--replace` cover that folder, `am serve` does not. `am patch` never moves a page. A page or video without `-o` is named the same way as a saved draft (below): `<name>-<time>.html`, so a draft whose title is all Chinese gets a readable name from `file: tcp-handshake`. `-o` names a file, not a folder; use a name such as `page.html`. An explicit name without an extension is still a file, and the CLI prints a notice recommending `.html`. A page with STE or code warnings does not open in the browser (add `--open` to open it anyway). To render the fixed draft again, run `am render … --replace <page>`: the earlier page is deleted once the new one is written, so `pages/` keeps one page per answer. A render lists every draft error at once, in line order, and writes no page. When the draft came from stdin (`am render -`) and has errors or warnings, it is saved as `drafts/<name>-<time>.md` in the data directory, where `<name>` is the draft's `file:` field, or the title when `file:` is missing or has no ASCII letter or digit, reduced to lowercase ASCII letters and digits (runs of other characters become one `-`, at most 24 characters, or `page` when none are left), and the output prints `draft: <path>`; the line numbers match that file, so edit the flagged lines there and run `am render <path>`. A draft in `drafts/` is deleted after a render with no warnings. A draft you give as a file is never copied. The default folder is private to your user (mode 0700), so other users on a shared host cannot read your pages; an existing `AM_HOME` folder keeps its mode.
+Pages go to `~/.answer-me-with-html/pages/` by default. Set `AM_HOME` to move them. When the session may not write there (a host sandbox that allows writes only in the workspace), `am render` and `am video` without `-o` save the page in a private folder in the system temporary folder instead (`answer-me-with-html-<uid>/pages/`; mode 0700, and a folder that is not private to your user is refused) and say so; the system may clear it. `am clean` and `--replace` cover that folder, `am serve` does not. `am patch` never moves a page. A page or video without `-o` is named the same way as a saved draft (below): `<name>-<time>.html`, so a draft whose title is all Chinese gets a readable name from `file: tcp-handshake`. `-o` names a file, not a folder; use a name such as `page.html`. An explicit name without an extension is still a file, and the CLI prints a notice recommending `.html`. A page with STE, code or ref warnings does not open in the browser (add `--open` to open it anyway). To render the fixed draft again, run `am render … --replace <page>`: the earlier page is deleted once the new one is written, so `pages/` keeps one page per answer. A render lists every draft error at once, in line order, and writes no page. When the draft came from stdin (`am render -`) and has errors or warnings, it is saved as `drafts/<name>-<time>.md` in the data directory, where `<name>` is the draft's `file:` field, or the title when `file:` is missing or has no ASCII letter or digit, reduced to lowercase ASCII letters and digits (runs of other characters become one `-`, at most 24 characters, or `page` when none are left), and the output prints `draft: <path>`; the line numbers match that file, so edit the flagged lines there and run `am render <path>`. A draft in `drafts/` is deleted after a render with no warnings. A draft you give as a file is never copied. The default folder is private to your user (mode 0700), so other users on a shared host cannot read your pages; an existing `AM_HOME` folder keeps its mode.
 
 ## Export a page
 
@@ -226,7 +464,7 @@ The language of a draft sets the page's `lang` attribute, the language of the bu
 
 A tag is written as you declare it: `zh-tw` and `zh_TW` both become `zh-TW`. An empty, `und` or invalid value is ignored and the text decides.
 
-A right-to-left language (`he`, `ar`, `fa`, `ur`, `yi`) also gets `<html dir="rtl">`. The page mirrors: text, panels, tables, the outline rail (`left` and `right` mirror) and the toolbar start from the right; `flow` and `sequence` diagrams are drawn as their mirror image, so the first node or participant is on the right and arrows point left; timelines, trees and limits bars start from the right. Code blocks, diffs and inline code stay left to right, and so does any run of text with no right-to-left letter (a path such as `src/`, a key such as `lint:` at the start of a label, a domain, a signed number), so its punctuation stays where it was written. Hebrew has its own labels, Hebrew names for common frontmatter keys (`author`, `date`, `source`, `version` ...) and a day.month.year render date; the other right-to-left languages use English labels. A video page (`am video`) follows the same rule: the title block, the scenes, the captions, and the chapter strip start from the right, while the controls row (play button, clock, progress bar, speed and export) stays left to right, as in common video players. Exported MP4 and WebM files carry the mirrored picture.
+A right-to-left language (`he`, `ar`, `fa`, `ur`, `yi`) also gets `<html dir="rtl">`. The page mirrors: text, panels, tables, the outline rail (`left` and `right` mirror) and the toolbar start from the right; `flow`, `state`, `er` and `sequence` diagrams are drawn as their mirror image, so the first node or participant is on the right and arrows point left; timelines, trees and limits bars start from the right. Code blocks, diffs and inline code stay left to right, and so does any run of text with no right-to-left letter (a path such as `src/`, a key such as `lint:` at the start of a label, a domain, a signed number), so its punctuation stays where it was written. Hebrew has its own labels, Hebrew names for common frontmatter keys (`author`, `date`, `source`, `version` ...) and a day.month.year render date; the other right-to-left languages use English labels. A video page (`am video`) follows the same rule: the title block, the scenes, the captions, and the chapter strip start from the right, while the controls row (play button, clock, progress bar, speed and export) stays left to right, as in common video players. Exported MP4 and WebM files carry the mirrored picture.
 
 | Script in the text | Detected as |
 | :--- | :--- |
@@ -240,7 +478,7 @@ Declare the language when you write a Latin-script language other than English, 
 
 A patched page keeps the language it had, unless the draft declares one.
 
-Diagram text wraps by the unit the script uses: one Han, kana or fullwidth character, one word where the script writes spaces, and one dictionary word for the scripts that write none (Thai, Lao, Khmer and Myanmar), so a long word does not push a node wider than its budget. A word that does not fit the line on its own falls back to graphemes, so a combining mark stays with its base character. In a `flow` node or edge label, a literal `\n` forces a line break; each forced line still wraps by width. Group titles keep the text as written.
+Diagram text wraps by the unit the script uses: one Han, kana or fullwidth character, one word where the script writes spaces, and one dictionary word for the scripts that write none (Thai, Lao, Khmer and Myanmar), so a long word does not push a node wider than its budget. A word that does not fit the line on its own falls back to graphemes, so a combining mark stays with its base character. In a `flow` or `state` node or edge label, a literal `\n` forces a line break; each forced line still wraps by width. Group titles keep the text as written.
 
 The writing check follows the language. Chinese, English and Japanese keep their rules. Any other language gets only the language-neutral ones: sentence length (in words, or in characters for CJK text) and paragraph length. A script that writes no space between words is measured in words found by the word segmenter, the same four scripts the diagrams wrap with.
 
@@ -282,11 +520,11 @@ The classes your `css` may target stay stable: a later version keeps every one o
 
 ### Diagram tokens
 
-A theme restyles what is inside a diagram (flow, sequence, er, the boxes of a tree, and the bars, lines and slices of a chart) with tokens, not with selectors: set them in `tokens` and every diagram follows. They are all optional. A theme that sets none draws the diagrams it always did, and an older version ignores them.
+A theme restyles what is inside a diagram (flow, state, sequence, er, the boxes of a tree, and the bars, lines and slices of a chart) with tokens, not with selectors: set them in `tokens` and every diagram follows. They are all optional. A theme that sets none draws the diagrams it always did, and an older version ignores them.
 
 | Part | Tokens | Default |
 | :--- | :--- | :--- |
-| Node (flow, er, tree box) | `--node-fill`, `--node-stroke`, `--node-width`, `--node-radius`, `--node-shadow`, `--node-text` | `--paper`, `--line`, `--bw`, 3px (the tree box: `--radius`), none, `--ink` |
+| Node (flow, state, er, tree box) | `--node-fill`, `--node-stroke`, `--node-width`, `--node-radius`, `--node-shadow`, `--node-text` | `--paper`, `--line`, `--bw`, 3px (state: 8px; the tree box: `--radius`), none, `--ink` |
 | Highlighted node (`*`) | `--hi-fill`, `--hi-stroke`, `--hi-text` | `--accent-bg`, `--accent`, `--accent` |
 | Edge and message | `--edge-color`, `--edge-width`, `--edge-label` | `--ink-2`, 1.3, `--accent` |
 | Sequence actor (and the box of a `== divider ==`) | `--actor-fill`, `--actor-stroke`, `--actor-text` | `--node-fill`, `--node-stroke`, `--node-text` |
@@ -339,6 +577,8 @@ am serve --tailscale  # listen on your Tailscale address only; open the links fr
 ````
 
 - While it runs, `am render`, `am patch` and `am video` print a `link:` line for each page they write into `~/.answer-me-with-html/pages/` or `videos/`, and the agent gives you that link instead of a `file://` one.
+- In an app with a built-in browser panel (OpenAI Codex), the agent also opens that link in the panel, unless `open` is `off`.
+- The Claude desktop app shows a `file://` link or file card as HTML source in its file pane, and its browser panel does not open `file://` pages. To read the page rendered, open it in a web browser, or run `am serve` and open the `link:` URL in a browser. When the agent runs on a remote machine, reach that server through the SSH tunnel above.
 - By default the server listens on `127.0.0.1` only, and the SSH tunnel is the recommended way to reach it. There is no password and no TLS.
 - `--lan` makes the server listen on `0.0.0.0`, every IPv4 interface and not only the address in the links, so another computer on the same network can open the links. It prints every LAN address with a warning, and the links use the first one: 192.168.x.x before 10.x.x.x before 172.16-31.x.x. The connection is plain HTTP and the token in a link is a bearer secret, so anyone on that network who sees the traffic or the link can open the page. Use it only on a trusted network, behind a firewall.
 - `--public-url https://host` is for a reverse proxy or tunnel that you run in front of `am serve` and that adds TLS. It sets the address that `link:` lines start with and the `Host` name the server accepts. It does not create TLS or open any port itself. Give it an origin only, with no path. Without `--lan` the server still listens on `127.0.0.1`, so the proxy must run on the same machine, and it must pass on the original `Host` header.
@@ -367,7 +607,7 @@ am serve --tailscale  # listen on your Tailscale address only; open the links fr
 **Cleaning up.** Pages, videos and the narration cache build up in `~/.answer-me-with-html/`. If that folder grows past 200 MB, or passes 20 MB with no cleanup for 30 days, the agent asks once a week whether to clean it. Nothing is deleted without your OK.
 
 - `/answer-me-with-html:clean` (plugin), or say "clean up the pages", previews first and then asks.
-- `am clean` deletes pages, videos and saved drafts older than 30 days and empties the narration cache. `--days N` changes the cutoff, `--all` removes every page, video and draft, and `--dry-run` only shows what would go. Your settings and themes are always kept. If `pages`, `videos` or `cache` is itself a symlink, it is skipped: `am clean` never touches the files it points to, and the size count and cleanup hint ignore it. A folder that cannot be read is skipped too: its files are left out of the size count and the cleanup hint, so the size you see can be lower than the real use, and `am clean` does not delete them.
+- `am clean` deletes pages, videos and saved drafts older than 30 days and empties the narration cache. `--days N` changes the cutoff, `--all` removes every page, video and draft, and `--dry-run` only shows what would go. Your settings and themes are always kept. If `pages`, `videos` or `cache` is itself a symlink, it is skipped: `am clean` never touches the files it points to, and the size count and cleanup hint ignore it. A folder that cannot be read is skipped too: its files are left out of the size count and the cleanup hint, so the size you see can be lower than the real use, and `am clean` does not delete them. With a custom `pages_dir`, only page files named `<slug>-<stamp>.html` are deleted there; your other files stay.
 
 **Old always-on plugin.** It is gone from this repository, but your copy keeps adding the reminder until you remove it. Run `/plugin uninstall answer-me-with-html-always@answer-me-with-html`, then add the always-on rule from the [README](../README.md#always-on-mode-recommended).
 
@@ -380,10 +620,13 @@ am serve --tailscale  # listen on your Tailscale address only; open the links fr
 | `mode` | `auto` | Default color mode: `auto`, `light` or `dark` |
 | `style` | `80` | Writing check: `off`, `80` (warn only) or `strict` (refuse to render) |
 | `scale` | `1` | Text size on the page: 0.8–1.5 in steps of 0.05. 1.2 makes text 20% larger; diagrams and charts grow with it. The toolbar's A− / A+ buttons change it too; the choice is remembered in this browser and wins over this setting, but under `am serve` it lasts for the tab only |
+| `pages_dir` | empty | Folder for generated pages. Empty means `pages/` in the data directory; a leading `~` is your home folder, and a relative path is inside the data directory. `am render`, `am theme check`, `--replace` and `am serve` all follow it. `am clean` deletes only the `<slug>-<stamp>.html` files it generated there, so other files in your folder stay |
 | `update_check` | `on` | Check GitHub for a new version once a day and mention it. Never updates by itself |
 | `close_after_reply` | `off` | Close the page tab 3 seconds after you copy the reply, with a countdown and a Keep open button. See the note below |
+| `comments_open` | `off` | Open the comment box of every panel on a new page, even when it is empty. The reader can still close a box; an empty box is not counted as a comment. `am render` and `am patch` follow the setting at the time they run |
+| `resize` | `off` | Drag a content edge or use the Page width menu on doc and sheet pages and in the Document view of explorer pages. The canvas keeps its own sidebar controls. `am patch` preserves the page's setting |
 | `colophon` | `on` | Show the "Generated by Answer me with HTML · time · ★ Star on GitHub" line above the title. `off` leaves it out of pages made or patched afterwards; the `generator` meta tag stays |
-| `voice` | `auto` | Video narration: `auto` (ElevenLabs if `ELEVENLABS_API_KEY` is set, else system voice), `elevenlabs`, `local`, `system` or `off` |
+| `voice` | `auto` | Video narration: `auto` (ElevenLabs if `ELEVENLABS_API_KEY` is set, else system voice), `elevenlabs`, `local`, `cmd` (the command-line TTS in `AM_TTS_CMD`, see [Command voice](video.md)), `system` or `off` |
 
 Settings live in `~/.answer-me-with-html/config.json`. A theme written in a draft beats the default. `--open` and `--no-open` affect one run only.
 

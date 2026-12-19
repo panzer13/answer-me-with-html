@@ -1,10 +1,18 @@
 (() => {
   const root = document.documentElement;
   // A host that serves this page inside its own document leaves the real root without the page's settings. The toolbar keeps a copy;
-  // set back what the root lacks, before anything below reads the root. A root's own value, even an empty one, is never replaced.
+  // set back what the root lacks, before anything below reads the root. A root's own value, even an empty one, is kept, except a
+  // theme or mode that no toolbar option names: that is the host's own setting (the Claude desktop app sets data-theme="dark"), and
+  // keeping it would leave the page unstyled.
   const carrier = document.querySelector('.am-toolbar');
+  const listFor = { 'data-theme': 'theme', 'data-mode': 'mode' };
+  const foreign = (attr, value) => {
+    const options = listFor[attr] && document.querySelector(`select[data-am="${listFor[attr]}"]`)?.options;
+    return Boolean(value) && options != null && ![...options].some((o) => o.value === value);
+  };
   for (const [attr, key] of [['lang', 'data-am-root-lang'], ['dir', 'data-am-root-dir'], ['data-theme', 'data-am-root-theme'], ['data-mode', 'data-am-root-mode'], ['data-style', 'data-am-root-style']]) {
-    if (root.getAttribute(attr) === null && carrier?.getAttribute(key) != null) root.setAttribute(attr, carrier.getAttribute(key));
+    const own = root.getAttribute(attr);
+    if ((own === null || foreign(attr, own)) && carrier?.getAttribute(key) != null) root.setAttribute(attr, carrier.getAttribute(key));
   }
   // Each toolbar list sets one root attribute; its options name the values, so the runtime names no theme or mode.
   for (const [name, attr] of [['theme', 'data-theme'], ['mode', 'data-mode']]) {
@@ -57,7 +65,7 @@
     const setScale = (next, remember = false) => {
       value = Math.min(max, Math.max(min, Number((Math.round(next / step) * step).toFixed(2))));
       root.style.setProperty('--am-scale', String(value));
-      for (const svg of document.querySelectorAll('.am-diagram:not(.am-lightbox-canvas) > svg[role="img"]')) {
+      for (const svg of document.querySelectorAll('.am-diagram:not(.am-lightbox-canvas) > svg:is([role="img"], [role="group"])')) {
         const box = svg.viewBox?.baseVal;
         if (!box || !(box.width > 0) || !(box.height > 0)) continue;
         svg.setAttribute('width', String(Math.ceil(box.width * value)));
@@ -107,26 +115,61 @@
     });
   }
 
+  // The toolbar floats over the top corner, and its width changes (the new-version button, a longer language, a phone). The header keeps
+  // its first lines clear of it with a float of the toolbar's own size (base.css, .am-bar-fit .am-head::before): only the lines next to
+  // the toolbar get shorter, and a title below it keeps the whole header. The size is measured here and set as --am-bar-w / --am-bar-h;
+  // without this script the CSS keeps a fixed 300px reservation instead.
+  const head = document.querySelector('.am-head');
+  if (carrier && head) {
+    const GAP = 12;
+    const fit = () => {
+      const bar = carrier.getBoundingClientRect();
+      const box = head.getBoundingClientRect();
+      const toward = getComputedStyle(head).direction === 'rtl' ? bar.right - box.left : box.right - bar.left;
+      // The header's top in the page, not in the window, since the toolbar stays in the window while the page scrolls.
+      const reach = bar.bottom + GAP / 2 - (box.top + scrollY);
+      root.style.setProperty('--am-bar-w', `${toward > 0 && reach > 0 ? Math.ceil(toward + GAP) : 0}px`);
+      root.style.setProperty('--am-bar-h', `${Math.max(0, Math.ceil(reach))}px`);
+    };
+    root.classList.add('am-bar-fit');
+    fit();
+    new ResizeObserver(fit).observe(carrier);
+    addEventListener('am-reader-width', fit);
+    addEventListener('resize', fit);
+    document.fonts?.ready.then(fit);
+  }
+
+  // True when the text is on the clipboard, false when both paths failed. The async clipboard API is refused on some origins
+  // (a page the browser treats as insecure), so the textarea and execCommand are the fallback, and execCommand reports whether
+  // it copied anything. A button that says it copied when nothing did is worse than one that admits the copy failed: the reader
+  // pastes whatever the clipboard already held.
   const copyText = async (text) => {
     try {
       await navigator.clipboard.writeText(text);
+      return true;
     } catch {
       const ta = Object.assign(document.createElement('textarea'), { value: text });
       document.body.append(ta);
-      ta.select();
-      document.execCommand('copy');
-      ta.remove();
+      try {
+        ta.select();
+        return document.execCommand?.('copy') === true;
+      } catch {
+        return false; // execCommand can throw instead of returning false: that copy failed too
+      } finally {
+        ta.remove();
+      }
     }
   };
   // A button reads its label from data-done for a moment after a copy, then comes back to the label it started from. That label is
   // read once, here: a second click inside the moment would otherwise read the copied label off the button and restore that instead,
   // and the label would never come back. The moment starts again on each click: the timer of the previous one is left to fire and
-  // does nothing (a token, so this needs no timer bookkeeping the page scripts do not already have).
+  // does nothing (a token, so this needs no timer bookkeeping the page scripts do not already have). A failed copy reads data-failed
+  // instead, in the page language.
   const flasher = (btn) => {
     const idle = btn.textContent;
     let clicks = 0;
-    return () => {
-      btn.textContent = btn.dataset.done;
+    return (copied) => {
+      btn.textContent = copied ? btn.dataset.done : btn.dataset.failed;
       const mine = ++clicks;
       setTimeout(() => { if (mine === clicks) btn.textContent = idle; }, 1400);
     };
@@ -137,8 +180,7 @@
     const flash = flasher(copyBtn);
     copyBtn.addEventListener('click', async () => {
       const nodes = document.querySelectorAll('#am-source');
-      await copyText(nodes[nodes.length - 1]?.value ?? '');
-      flash();
+      flash(await copyText(nodes[nodes.length - 1]?.value ?? ''));
     });
   }
 
@@ -147,9 +189,35 @@
     const flash = flasher(btn);
     btn.addEventListener('click', async () => {
       const lines = btn.closest('.am-codeblock')?.querySelectorAll('.am-ln') ?? [];
-      await copyText([...lines].map((l) => l.textContent).join('\n'));
-      flash();
+      flash(await copyText([...lines].map((l) => l.textContent).join('\n')));
     });
+  }
+
+  // ── Sideways scroll cue ─────────────
+  // Overlay scrollbars (macOS) show nothing until the reader scrolls, so a wide code block or diagram looked cut off. While a box
+  // hides content past its left or right edge it carries am-more-left / am-more-right, and base.css fades that edge. The sides are
+  // physical because a box can read in the other direction than the page (code stays left to right on a right-to-left page); there
+  // scrollLeft counts down from 0, so the hidden amounts use its size.
+  const scrollers = document.querySelectorAll('.am-diagram:not(.am-lightbox-canvas), .am-code, .am-annot-scroll');
+  const markMore = (el) => {
+    const hidden = el.scrollWidth - el.clientWidth;
+    let left = false;
+    let right = false;
+    if (hidden > 1) {
+      const atStart = Math.abs(el.scrollLeft);
+      const rtl = getComputedStyle(el).direction === 'rtl';
+      [left, right] = rtl ? [atStart < hidden - 1, atStart > 1] : [atStart > 1, atStart < hidden - 1];
+    }
+    el.classList.toggle('am-more-left', left);
+    el.classList.toggle('am-more-right', right);
+  };
+  if (scrollers.length) {
+    const resized = typeof ResizeObserver === 'function' ? new ResizeObserver((entries) => entries.forEach((e) => markMore(e.target))) : null;
+    for (const el of scrollers) {
+      el.addEventListener('scroll', () => markMore(el), { passive: true });
+      resized?.observe(el);
+      markMore(el);
+    }
   }
 
   // ── Diagram Lightbox & Pan-Zoom Viewer ─────────────
@@ -191,6 +259,11 @@
       if (titleText) titleText.textContent = panelTitle;
 
       const clone = svg.cloneNode(true);
+      // A linked diagram (a steps block) is a still picture here: its listeners live on its block, not on the viewer.
+      clone.querySelectorAll('[data-link]').forEach((el) => {
+        for (const attr of ['data-link', 'tabindex', 'role', 'aria-label']) el.removeAttribute(attr);
+      });
+      clone.querySelectorAll('[data-ends]').forEach((el) => el.removeAttribute('data-ends'));
       const defElements = clone.querySelectorAll('[id]');
       if (defElements.length) {
         const idMap = new Map();
@@ -223,6 +296,8 @@
       const vb = svg.viewBox?.baseVal;
       curVw = (vb && vb.width > 0) ? vb.width : (parseFloat(svg.getAttribute('width')) || svg.clientWidth || 800);
       curVh = (vb && vb.height > 0) ? vb.height : (parseFloat(svg.getAttribute('height')) || svg.clientHeight || 600);
+      // The panel's svg carries the reading floor as min-width (layout-dom.js floorDiagrams); the viewer sizes the clone itself.
+      clone.style.minWidth = '';
       clone.style.width = `${curVw}px`;
       clone.style.height = `${curVh}px`;
       canvas.innerHTML = '';

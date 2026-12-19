@@ -2,7 +2,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { Readable, Writable } from 'node:stream';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync, readdirSync, rmSync, existsSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync, readdirSync, rmSync, existsSync, mkdirSync, chmodSync, statSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,12 +19,12 @@ function sink() {
   return { stream, get text() { return text; } };
 }
 
-async function run(args, { stdin = '', env = {} } = {}) {
+async function run(args, { stdin = '', env = {}, now } = {}) {
   const out = sink();
   const err = sink();
   const code = await main(args, {
     stdout: out.stream, stderr: err.stream, stdin: Readable.from([stdin]),
-    env: { AM_NO_OPEN: '1', AM_HOME: dir, ...env }, cwd: dir,
+    env: { AM_NO_OPEN: '1', AM_HOME: dir, ...env }, cwd: dir, now,
   });
   return { code, out: out.text, err: err.text };
 }
@@ -50,6 +50,57 @@ test('cli render: reads stdin, writes to AM_HOME/pages, prints the path and stat
   assert.match(readFileSync(file, 'utf8'), /<h1>CLI 测试<\/h1>/);
   assert.match(r.out, /sheet · blueprint · 1 panel · flow×1/);
   assert.match(r.out, /STE ✓ 0 warnings/);
+});
+
+test('cli render: pages_dir writes pages into that folder, and the config list shows the path setting', async () => {
+  const outDir = join(dir, 'notes-out');
+  assert.equal((await run(['config', 'set', 'pages_dir', outDir])).code, 0);
+  const listed = await run(['config']);
+  assert.equal(listed.code, 0, listed.err);
+  assert.match(listed.out, /pages_dir/);
+  assert.match(listed.out, /a folder path/);
+  const made = await run(['render', '-'], { stdin: GOOD });
+  assert.equal(made.code, 0, made.err);
+  const file = made.out.match(/✓ (.+\.html)/)[1];
+  assert.ok(file.startsWith(outDir), file);
+  // --replace accepts a page in pages_dir (the earlier file is removed once the new one is written).
+  const again = await run(['render', '-', '--replace', file], { stdin: GOOD });
+  assert.equal(again.code, 0, again.err);
+  assert.ok(again.out.match(/✓ (.+\.html)/)[1].startsWith(outDir));
+  assert.equal((await run(['config', 'reset', 'pages_dir'])).code, 0);
+});
+
+test('cli render: --replace in a shared pages_dir keeps a private page private', { skip: process.platform === 'win32' && 'POSIX file modes' }, async () => {
+  const outDir = join(dir, 'shared-out');
+  assert.equal((await run(['config', 'set', 'pages_dir', outDir])).code, 0);
+  // The second render lands in a later second, so the new page gets a new name and the old page is removed.
+  const first = new Date(2026, 0, 2, 3, 4, 5).getTime();
+  const made = await run(['render', '-'], { stdin: GOOD, now: () => first });
+  assert.equal(made.code, 0, made.err);
+  const file = made.out.match(/✓ (.+\.html)/)[1];
+  chmodSync(file, 0o600);
+  const again = await run(['render', '-', '--replace', file], { stdin: GOOD, now: () => first + 1000 });
+  assert.equal(again.code, 0, again.err);
+  const next = again.out.match(/✓ (.+\.html)/)[1];
+  assert.notEqual(next, file, 'the later render gets a new name');
+  assert.ok(!existsSync(file), 'the earlier page is removed');
+  assert.equal(statSync(next).mode & 0o777, 0o600, 'the replaced page keeps its 0600 mode');
+  assert.equal((await run(['config', 'reset', 'pages_dir'])).code, 0);
+});
+
+test('cli patch: a planted symlink at the temp path in a shared pages_dir is not followed', { skip: process.platform === 'win32' && 'POSIX symlinks' }, async () => {
+  const outDir = join(dir, 'planted-out');
+  assert.equal((await run(['config', 'set', 'pages_dir', outDir])).code, 0);
+  const made = await run(['render', '-'], { stdin: GOOD });
+  assert.equal(made.code, 0, made.err);
+  const file = made.out.match(/✓ (.+\.html)/)[1];
+  const victim = join(dir, 'victim.txt');
+  writeFileSync(victim, 'secret');
+  // The temp name a writer that is not exclusive would use: another user of a shared folder can create it first.
+  symlinkSync(victim, join(outDir, `.${basename(file)}.${process.pid}.tmp`));
+  await run(['patch', file, '--panel', 'A'], { stdin: '## A 流程\n新的内容。\n' });
+  assert.equal(readFileSync(victim, 'utf8'), 'secret', 'the file behind the symlink is untouched');
+  assert.equal((await run(['config', 'reset', 'pages_dir'])).code, 0);
 });
 
 test('cli render: the injected clock sets the default file name; the injected open runs as configured', async () => {
@@ -436,6 +487,20 @@ test('cli config: set / get / reset, changed values are marked with *', async ()
   assert.equal((await run(['config', 'get', 'theme'])).out.trim(), 'auto');
 });
 
+test('cli patch: keeps reader resizing from the generated page', async (t) => {
+  t.after(() => run(['config', 'reset', 'resize']));
+  const stdin = '## A\nFirst paragraph.\n\n## B\nSecond paragraph.\n';
+  assert.equal((await run(['config', 'set', 'resize', 'on'])).code, 0);
+  assert.equal((await run(['render', '-', '--template', 'doc', '-o', 'resizable.html'], { stdin })).code, 0);
+  assert.equal((await run(['config', 'set', 'resize', 'off'])).code, 0);
+  const patched = await run(['patch', 'resizable.html', '--panel', 'B'], { stdin: 'Updated paragraph.\n' });
+  assert.equal(patched.code, 0, patched.err);
+  const html = readFileSync(join(dir, 'resizable.html'), 'utf8');
+  assert.match(html, /<html[^>]* data-resize>/);
+  assert.match(html, /popovertarget="am-width-options"/);
+  assert.match(html, /Updated paragraph/);
+});
+
 test('cli patch: keeps the page scale even when the config scale changed', async (t) => {
   t.after(() => run(['config', 'reset', 'scale']));
   // An older page has no data-scale: it stays at 1 even when config now says 1.25.
@@ -476,6 +541,20 @@ test('cli config: close_after_reply decides whether a rendered or patched page c
   // A patch follows the setting at the time of the patch, like the theme and the style.
   assert.equal((await run(['patch', 'off.html', '--panel', 'A'], { stdin: '## A\ny' })).code, 0);
   assert.match(readFileSync(join(dir, 'off.html'), 'utf8'), /&quot;closeAfter&quot;/);
+  await run(['config', 'reset']);
+});
+
+test('cli config: comments_open decides whether a rendered or patched page opens empty comment boxes', async () => {
+  const off = await run(['render', '-', '-o', 'comments-off.html'], { stdin: '## A\nx' });
+  assert.equal(off.code, 0, off.err);
+  assert.doesNotMatch(readFileSync(join(dir, 'comments-off.html'), 'utf8'), /&quot;commentsOpen&quot;/);
+  assert.equal((await run(['config', 'set', 'comments_open', 'on'])).code, 0);
+  const on = await run(['render', '-', '-o', 'comments-on.html'], { stdin: '## A\nx' });
+  assert.equal(on.code, 0, on.err);
+  assert.match(readFileSync(join(dir, 'comments-on.html'), 'utf8'), /&quot;commentsOpen&quot;/);
+  // A patch follows the setting at the time of the patch, like close_after_reply.
+  assert.equal((await run(['patch', 'comments-off.html', '--panel', 'A'], { stdin: '## A\ny' })).code, 0);
+  assert.match(readFileSync(join(dir, 'comments-off.html'), 'utf8'), /&quot;commentsOpen&quot;/);
   await run(['config', 'reset']);
 });
 
@@ -956,4 +1035,14 @@ test('cli video: a failed stdin video draft is saved under drafts/ as well', asy
   const path = r.err.match(/^ {2}draft: (.+)$/m)[1];
   assert.equal(readFileSync(path, 'utf8'), src);
   assert.ok(path.startsWith(join(home, 'drafts')));
+});
+
+test('cli render: warns with the draft line about a hex-color field and about a :::name block that is not a component', async () => {
+  const src = "---\ntitle: T\naccent: '#1d4ed8'\n---\n:::lead\nBoth runs score the same.\n:::\n\n## A\n:::note\nSaved.\n:::\n";
+  const r = await run(['render', '-'], { stdin: src });
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /html 2 warnings/);
+  assert.match(r.out, /^ {2}L3 \[html\] `accent: '#1d4ed8'` sets no color and is left out of the page\. A draft picks its colors with `theme:`\.$/m);
+  assert.match(r.out, /^ {2}L10 \[html\] `:::note` is not a component, so the page shows it as text\./m);
+  assert.doesNotMatch(r.out, /:::lead/);
 });

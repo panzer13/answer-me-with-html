@@ -326,6 +326,24 @@ test('a ::: block opened with four colons ends at a line of at least four colons
   assert.equal(after.type, 'md');
 });
 
+test('a ::: block holds a nested ::: block, as an ask preview does', () => {
+  const [block, after] = blocksOf('## A\n:::ask\nWhich?\n* A\n  :::flow\n  A -> B\n  :::\n- B\n:::\nAfter.');
+  assert.equal(block.type, 'fence');
+  assert.equal(block.lang, 'ask');
+  assert.equal(block.text, 'Which?\n* A\n  :::flow\n  A -> B\n  :::\n- B');
+  assert.equal(after.type, 'md');
+  const fences = blocksOf('## A\n:::callout info Note\nBefore\n```\n:::\n```\nAfter\n:::\n');
+  assert.equal(fences[0].text, 'Before\n```\n:::\n```\nAfter', 'a ``` fence hides its ::: lines');
+});
+
+test('a :::ask block treats a preview body as opaque when finding its close', () => {
+  const src = '## A\n:::ask\nWhich?\n* A\n  :::html\n  <b>x</b>\n  :::note\n  :::\n- B\n:::\nAfter.';
+  const [block, after] = blocksOf(src);
+  assert.equal(block.lang, 'ask');
+  assert.equal(block.text, 'Which?\n* A\n  :::html\n  <b>x</b>\n  :::note\n  :::\n- B');
+  assert.equal(after.type, 'md', 'the outer ::: still closes the ask');
+});
+
 test('a ::: line with an unknown name, a bare :::, or inside a code block stays text', () => {
   assert.deepEqual(blocksOf('## A\n:::note\ntext\n:::\n').map((b) => b.type), ['md']);
   assert.deepEqual(blocksOf('## A\n:::\ntext\n:::\n').map((b) => b.type), ['md']);
@@ -339,10 +357,76 @@ test('error: a ::: opener with no closing line is reported at the opener, like a
   assert.throws(() => parseDoc('## A\ntext\n:::callout ok Done\nIt works.'), (err) => err instanceof ParseError && err.line === 3 && /is not closed/.test(err.message));
 });
 
-test('render: a ::: callout draft gives the same page as the fenced draft', () => {
+test('render: a ::: callout draft gives the same page as the fenced draft', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 0, 2, 3, 4, 5) });
   // The page embeds the draft source for `am patch`, so compare only what the draft renders: the <main> element.
   const main = (src) => renderDoc(src, { theme: 'blueprint' }).html.match(/<main[\s\S]*<\/main>/)[0];
   const colon = main('## A\n:::callout ok Done\nIt works.\n:::\n');
   assert.ok(colon.includes('am-callout--ok'));
   assert.equal(colon, main(`## A\n${BT}callout ok Done\nIt works.\n${BT}\n`));
+});
+
+test('a "Lead:" label at the start of the intro is dropped, so the page shows the lead only', () => {
+  for (const [source, text] of [
+    ['Lead: 结论在这里。\n\n## A\nx', '结论在这里。'],
+    ['lead：结论在这里。\n\n## A\nx', '结论在这里。'],
+    ['LEAD:   结论在这里。\n\n## A\nx', '结论在这里。'],
+    ['**Lead:** 结论在这里。\n\n## A\nx', '结论在这里。'],
+    ['**Lead**: 结论在这里。\n\n## A\nx', '结论在这里。'],
+    ['# 标题\nLead: 结论在这里。\n## A\nx', '结论在这里。'],
+  ]) {
+    assert.equal(parseDoc(source).intro[0].text.trim(), text, source);
+  }
+});
+
+test('"Lead:" is dropped only at the very start of the first intro block, and the block keeps its line', () => {
+  const kept = parseDoc('第一段。\n\nLead: 不是开头。\n\n## A\nLead: 面板里的。');
+  assert.match(kept.intro[0].text, /Lead: 不是开头/);
+  assert.match(kept.panels[0].blocks[0].text, /^Lead: 面板里的。/);
+  assert.equal(parseDoc('Leading text.\n\n## A\nx').intro[0].text.trim(), 'Leading text.');
+  assert.equal(parseDoc('Lead is a word.\n\n## A\nx').intro[0].text.trim(), 'Lead is a word.');
+  assert.equal(parseDoc('没有前缀的导语。\n\n## A\nx').intro[0].text.trim(), '没有前缀的导语。');
+  assert.equal(parseDoc('---\ntitle: T\n---\nLead: 结论。\n\n## A\nx').intro[0].line, 4);
+  assert.equal(parseDoc('Lead:\n\n## A\nx').intro.length, 0);
+  assert.match(parseDoc('Lead\n\n: Important\n\n## A\nx').intro[0].text, /^Lead\n\n: Important/, 'the label does not cross a blank line');
+});
+
+test('a :::lead wrapper at the start of the intro is dropped, so the page shows the lead only', () => {
+  for (const [source, text] of [
+    [':::lead\n结论在这里。\n:::\n\n## A\nx', '结论在这里。'],
+    [':::Lead\n结论在这里。\n:::\n\n## A\nx', '结论在这里。'],
+    ['\n  :::lead\n结论在这里。\n:::\n\n## A\nx', '结论在这里。'],
+    ['# 标题\n:::lead\n第一段。\n\n第二段。\n:::\n## A\nx', '第一段。\n\n第二段。'],
+    ['::::lead\n结论在这里。\n::::\n\n## A\nx', '结论在这里。'],
+    [':::lead\nLead: 结论在这里。\n:::\n\n## A\nx', '结论在这里。'],
+    [':::lead\n结论在这里。\n\n## A\nx', '结论在这里。'],
+    [':::lead  \t\n结论在这里。\n:::\n\n## A\nx', '结论在这里。'],
+  ]) {
+    assert.equal(parseDoc(source).intro[0].text.trim(), text, source);
+  }
+});
+
+test('a :::lead wrapper keeps the draft lines of its text, and an empty one goes away', () => {
+  const [lead] = parseDoc('---\ntitle: T\n---\n:::lead\n结论。\n:::\n\n## A\nx').intro;
+  assert.equal(lead.line + lead.text.split('\n').indexOf('结论。'), 5);
+  assert.equal(parseDoc(':::lead\n:::\n\n## A\nx').intro.length, 0);
+});
+
+test('a :::lead wrapper around a code block or a component drops its closing line too', () => {
+  for (const source of [
+    ':::lead\n结论。\n\n```js\nconst x = 1;\n```\n:::\n\n## A\nx',
+    ':::lead\n结论。\n\n:::flow\nA -> B\n:::\n:::\n\n## A\nx',
+  ]) {
+    const { intro } = parseDoc(source);
+    assert.deepEqual(intro.map((b) => b.type), ['md', 'fence'], source);
+    assert.equal(intro[0].text.trim(), '结论。', source);
+  }
+});
+
+test('a :::lead line is dropped only at the very start of the first intro block', () => {
+  const later = parseDoc('第一段。\n\n:::lead\n不是开头。\n:::\n\n## A\nx');
+  assert.match(later.intro[0].text, /:::lead\n不是开头。\n:::/);
+  assert.match(parseDoc('## A\n:::lead\n面板里的。\n:::').panels[0].blocks[0].text, /^:::lead\n面板里的。\n:::/);
+  assert.match(parseDoc(':::lead extra words\n结论。\n:::\n\n## A\nx').intro[0].text, /^:::lead extra words/);
+  assert.match(parseDoc(':::leader\n结论。\n:::\n\n## A\nx').intro[0].text, /^:::leader/);
 });

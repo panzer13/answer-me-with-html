@@ -3,6 +3,7 @@
 
 import { themeNames, AUTO } from './themes/registry.js';
 import { COMPONENTS } from './components/index.js';
+import { previewEnd } from './components/ask.js';
 import { parseAttrs, coerce, unquote } from './attrs.js';
 
 export { parseAttrs };
@@ -33,7 +34,7 @@ export function raiseAll(errors) {
 }
 
 export const CHOICES = Object.freeze({
-  template: ['sheet', 'doc', 'video'],
+  template: ['sheet', 'doc', 'video', 'explorer'],
   theme: [AUTO, ...themeNames('page')],
   style: ['off', '80', 'strict'],
   mode: ['auto', 'light', 'dark'],
@@ -52,7 +53,7 @@ export function applyOverrides(meta, overrides, choices = CHOICES) {
 }
 
 // Allowed voice-over values for video narration (shared by config voice and am video --voice).
-export const VOICES = Object.freeze(['auto', 'elevenlabs', 'local', 'system', 'off']);
+export const VOICES = Object.freeze(['auto', 'elevenlabs', 'local', 'cmd', 'system', 'off']);
 
 const DEFAULT_META = Object.freeze({
   template: 'sheet',
@@ -70,7 +71,7 @@ const COLON_OPEN = /^ {0,3}(:{3,})\s*([A-Za-z][\w-]*)(?:\s+(.*?))?\s*$/;
 const COLON_CLOSE = /^ {0,3}(:{3,})\s*$/;
 // A fence indented by one to three spaces is still code in Markdown, though only a fence at column 0 opens a block here; a `:::`
 // line inside one stays text.
-const INDENTED_FENCE = /^ {1,3}(`{3,}|~{3,})/;
+export const INDENTED_FENCE = /^ {1,3}(`{3,}|~{3,})/;
 const PANEL_HEADING = /^##\s+(.+?)\s*$/;
 const ATTR_BLOCK = /\s*\{([^{}]*)\}\s*$/;
 // A leading capital is an ID only when the title after it does not start with a lowercase letter: "## A miss goes…" and
@@ -87,16 +88,19 @@ export function parseDoc(source, options) {
 }
 
 // Like parseDoc, but a broken table does not stop the parse: every table error comes back in errors next to the document, so the
-// caller can add what it finds later (renderDoc adds the component errors). Other errors still throw at once, since nothing
+// caller can add what it finds later (renderDoc adds the component errors). notes lists the draft syntax that does nothing, each with its
+// line: a hex-color field left out of the front matter and a :::name block that is not a component. Other errors still throw at once, since nothing
 // sensible follows them (frontmatter, an unclosed fence, a duplicate panel ID).
 export function parseDocLoose(source, { defaults = {}, choices = {} } = {}) {
   const lines = sourceLines(source);
-  const { meta, bodyStart } = parseFrontmatter(lines, { ...DEFAULT_META, ...defaults }, { ...CHOICES, ...choices });
+  const notes = [];
+  const { meta, bodyStart } = parseFrontmatter(lines, { ...DEFAULT_META, ...defaults }, { ...CHOICES, ...choices }, notes);
   const errors = [];
-  const sections = splitSections(lines, bodyStart, errors);
-  const intro = extractTitle(sections.intro, meta);
+  const sections = splitSections(lines, bodyStart, errors, notes);
+  const wrapped = dropLeadWrapper(extractTitle(sections.intro, meta));
+  const intro = dropLeadLabel(wrapped.intro);
   const panels = assignIds(sections.panels);
-  return { doc: { meta, intro, panels }, errors };
+  return { doc: { meta, intro, panels }, errors, notes: notes.filter((n) => n.line !== wrapped.line) };
 }
 
 const sourceLines = (source) => String(source).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n');
@@ -120,7 +124,20 @@ export function frontmatterValue(source, key) {
   return value;
 }
 
-function parseFrontmatter(lines, base, allowed) {
+// The draft line of a front matter key (the last entry wins, like frontmatterValue), or 0 when the draft does not set it.
+export function frontmatterLine(source, key) {
+  const lines = sourceLines(source);
+  const end = lines[0]?.trim() === '---' ? lines.findIndex((l, i) => i > 0 && l.trim() === '---') : -1;
+  const found = lines.slice(1, end === -1 ? 1 : end).map((l, i) => (stripLineComment(l).trim().match(FRONT_ENTRY)?.[1] === key ? i + 2 : 0)).filter(Boolean);
+  return found.at(-1) ?? 0;
+}
+
+// The front matter keys the parser reads itself; any other key is shown in the meta row, unless its value is a hex color. A value with no
+// letter is an issue or PR number ("#318") more often than a color, so it stays.
+const KNOWN_KEYS = new Set([...Object.keys(DEFAULT_META), 'subtitle', 'lang', 'file']);
+const HEX_COLOR = /^#(?=[0-9]*[a-f])(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+
+function parseFrontmatter(lines, base, allowed, notes) {
   if (lines[0]?.trim() !== '---') return { meta: { ...base }, bodyStart: 0 };
   const end = lines.findIndex((l, i) => i > 0 && l.trim() === '---');
   if (end === -1) throw new ParseError('frontmatter is not closed: missing the closing --- line', 1);
@@ -131,7 +148,12 @@ function parseFrontmatter(lines, base, allowed) {
     if (!raw || raw.startsWith('#')) continue;
     const m = raw.match(FRONT_ENTRY);
     if (!m) throw new ParseError(`Cannot parse frontmatter line "${lines[i]}"; expected key: value`, i + 1);
-    entries[m[1]] = { value: coerce(m[1], unquote(m[2])), line: i + 1 };
+    const value = coerce(m[1], unquote(m[2]));
+    if (!KNOWN_KEYS.has(m[1]) && HEX_COLOR.test(value)) {
+      notes.push({ line: i + 1, message: `\`${raw}\` sets no color and is left out of the page. A draft picks its colors with \`theme:\`.` });
+      continue;
+    }
+    entries[m[1]] = { value, line: i + 1 };
   }
 
   const meta = { ...base };
@@ -146,7 +168,7 @@ function parseFrontmatter(lines, base, allowed) {
   return { meta, bodyStart: end + 1 };
 }
 
-function splitSections(lines, start, errors) {
+function splitSections(lines, start, errors, notes) {
   const intro = [];
   const panels = [];
   let current = { blocks: intro };
@@ -172,12 +194,13 @@ function splitSections(lines, start, errors) {
     const colonName = colon?.[2].toLowerCase();
     if (colon && COMPONENTS.has(colonName)) {
       flushMd();
-      const close = lines.findIndex((l, k) => k > i && l.match(COLON_CLOSE)?.[1].length >= colon[1].length);
+      const close = findColonClose(lines, i, colon[1], colonName);
       if (close === -1) throw new ParseError(`fenced block ${colon[1]}${colon[2]} is not closed`, i + 1);
       current.blocks.push({ type: 'fence', lang: colonName, args: (colon[3] ?? '').trim(), text: lines.slice(i + 1, close).join('\n'), line: i + 1 });
       i = close;
       continue;
     }
+    if (colon) notes.push({ line: i + 1, message: `\`${colon[1]}${colon[2]}\` is not a component, so the page shows it as text. Remove the \`:::\` lines, or use a component name.` });
     const fence = line.match(FENCE_OPEN);
     if (fence) {
       flushMd();
@@ -274,6 +297,54 @@ function checkTables(lines, first) {
   });
 }
 
+const FENCE_MARK = /^ {0,3}(`{3,}|~{3,})/;
+
+/** The close line of a code fence that opens at openIdx, or -1. */
+function fenceClose(lines, openIdx, mark) {
+  for (let k = openIdx + 1; k < lines.length; k++) {
+    const end = lines[k].match(FENCE_MARK)?.[1];
+    if (end && end[0] === mark[0] && end.length >= mark.length && !lines[k].trim().slice(end.length)) return k;
+  }
+  return -1;
+}
+
+/**
+ * The close of a `:::` block. A block may hold another one, as an ask preview does, so nested opens and closes balance before the
+ * outer close; a ``` fence inside the block hides its `:::` lines from the count, like it does at the top level. A lone ``` line
+ * with no close stays text, as it did before blocks could nest. Inside an ask block a preview is opaque: its raw html or svg may
+ * write `:::` lines, and ask's own preview rule (the next bare `:::` at the same indent) is what ends it.
+ */
+function findColonClose(lines, openIdx, marker, name) {
+  const stack = [marker.length];
+  for (let j = openIdx + 1; j < lines.length; j++) {
+    if (name === 'ask') {
+      const end = previewEnd(lines, j);
+      if (end !== -1) {
+        j = end;
+        continue;
+      }
+    }
+    const line = lines[j];
+    const mark = line.match(FENCE_MARK)?.[1];
+    if (mark) {
+      const close = fenceClose(lines, j, mark);
+      if (close === -1) continue;
+      j = close;
+      continue;
+    }
+    const open = line.match(COLON_OPEN);
+    if (open) {
+      stack.push(open[1].length);
+      continue;
+    }
+    const close = line.match(COLON_CLOSE);
+    if (!close || close[1].length < stack[stack.length - 1]) continue;
+    stack.pop();
+    if (!stack.length) return j;
+  }
+  return -1;
+}
+
 function findFenceClose(lines, openIdx, marker) {
   const closeRe = new RegExp(`^${marker[0] === '`' ? '`' : '~'}{${marker.length},}\\s*$`);
   for (let j = openIdx + 1; j < lines.length; j++) {
@@ -307,6 +378,36 @@ function extractTitle(intro, meta) {
   const remaining = lines.slice(idx + 1);
   if (!remaining.some((l) => l.trim())) return rest;
   return [{ ...first, text: remaining.join('\n'), line: first.line + idx + 1 }, ...rest];
+}
+
+// An old skill example showed the intro as "Lead: ...", and agents copied the label into their drafts. The intro is the lead already, so a
+// "Lead:" (or "**Lead:**", or a fullwidth colon) at the very start of the first intro block is dropped. Leading blank lines stay, so the
+// block keeps its line numbers; a block that held only the label goes away.
+const LEAD_LABEL = /^((?:[ \t]*\n)*)[ \t]{0,3}(?:\*\*lead[ \t]*[:：]\*\*|\*\*lead\*\*[ \t]*[:：]|lead[ \t]*[:：])[ \t]*/i;
+
+function dropLeadLabel(intro) {
+  const [first, ...rest] = intro;
+  if (first?.type !== 'md' || !LEAD_LABEL.test(first.text)) return intro;
+  const text = first.text.replace(LEAD_LABEL, '$1');
+  return text.trim() ? [{ ...first, text }, ...rest] : rest;
+}
+
+// Agents also write the lead as a ":::lead" block, since the skill shows ":::flow" blocks. As with the label, a ":::lead" line (no arguments)
+// at the very start of the first intro block is dropped with its closing ":::" line; without a closing line only the opening one goes. Both
+// lines turn blank, so the text keeps its line numbers. Returns the intro and the draft line of the dropped opener, or null. A code block or
+// a component inside the wrapper splits the intro into several blocks, so the closing line is looked for in the text of all of them.
+function dropLeadWrapper(intro) {
+  const [first] = intro;
+  if (first?.type !== 'md') return { intro, line: null };
+  const lines = first.text.split('\n');
+  const open = lines.findIndex((l) => l.trim());
+  const colon = lines[open]?.match(COLON_OPEN);
+  if (colon?.[2].toLowerCase() !== 'lead' || colon[3]?.trim()) return { intro, line: null };
+  const spots = intro.flatMap((b, at) => (b.type === 'md' ? b.text.split('\n').map((text, row) => ({ at, row, text })) : []));
+  const close = spots[findColonClose(spots.map((s) => s.text), open, colon[1], 'lead')];
+  const blank = (at, row) => (at === 0 && row === open) || (at === close?.at && row === close?.row);
+  const blocks = intro.map((b, at) => (b.type === 'md' ? { ...b, text: b.text.split('\n').map((l, row) => (blank(at, row) ? '' : l)).join('\n') } : b));
+  return { intro: blocks.filter((b) => b.type !== 'md' || b.text.trim()), line: first.line + open };
 }
 
 function assignIds(panels) {

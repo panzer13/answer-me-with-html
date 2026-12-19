@@ -37,7 +37,8 @@ Redis | 12
 \`\`\`
 `;
 
-test('scale: scale 1 is the default and leaves the page byte-identical', () => {
+test('scale: scale 1 is the default and leaves the page byte-identical', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 0, 2, 3, 4, 5) });
   const source = '## A\nText.\n```flow\nA -> B\n```\n';
   const plain = renderDoc(source).html;
   assert.equal(renderDoc(source, {}, {}, { scale: 1 }).html, plain);
@@ -81,6 +82,18 @@ test('scale: a raw svg block is not rewritten', () => {
   const source = '## A\n```svg\n<svg viewBox="0 0 100 50" width="100" height="50"><text>hi</text></svg>\n```\n';
   const html = renderDoc(source, {}, {}, { scale: 1.25 }).html;
   assert.match(html, /<svg viewBox="0 0 100 50" width="100" height="50"><text>hi<\/text><\/svg>/);
+});
+
+test('scale: an ask preview is scaled once, and a raw preview keeps its own size', () => {
+  const raw = '## A\n```ask\nPick\n* A\n  :::svg\n  <svg viewBox="0 0 100 50" width="100" height="50"><circle r="5"/></svg>\n  :::\n- B\n```\n';
+  const html = renderDoc(raw, {}, {}, { scale: 1.25 }).html;
+  assert.match(html, /<div class="am-ask-preview"><svg viewBox="0 0 100 50" width="100" height="50"><circle r="5"\/><\/svg><\/div>/);
+  const flow = '## A\n```ask\nPick\n* A\n  :::flow\n  A -> B\n  :::\n- B\n```\n';
+  const scaled = renderDoc(flow, {}, {}, { scale: 1.25 }).html;
+  const svg = scaled.match(/<div class="am-ask-preview"><figure class="am-diagram[^"]*"><svg viewBox="0 0 (\d+) (\d+)" width="(\d+)" height="(\d+)"/);
+  assert.ok(svg, 'the component preview draws an svg');
+  assert.equal(svg[3], String(Math.ceil(Number(svg[1]) * 1.25)), 'the component preview takes the scale once');
+  assert.equal(svg[4], String(Math.ceil(Number(svg[2]) * 1.25)));
 });
 
 test('scale: scaleSvgBoxes rewrites exactly the svgOpen pattern', () => {
